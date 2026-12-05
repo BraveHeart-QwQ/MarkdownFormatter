@@ -31,6 +31,29 @@ export function blockIndentSuite(): void {
             expect(result).toContain("console.log(1)");
         });
 
+        it("列表之后的独立围栏代码块保持原样", async () => {
+            const input = "1. Item\n\n```\ncode\n```";
+            expect(await fmt(input, makeConfig({}))).toBe(input);
+        });
+
+        it("列表标记后直接开始的代码围栏保留内容中的空格", async () => {
+            const input = "- ```\n  -   code  \n  ```";
+            expect(await fmt(input, makeConfig({}))).toBe(input);
+        });
+
+        it("修复有序列表续段和嵌套列表中少缩进的代码围栏", async () => {
+            const input = [
+                "1. Item", "", "  Extra", "    ```css title", "    line  ", "    ```",
+                "", "    Tail", "", "  1. Nested", "    ```", "    inner", "    ```",
+            ].join("\n");
+            const expected = [
+                "1. Item", "", "    Extra", "    ```css title", "    line  ", "    ```",
+                "", "    Tail", "", "    1. Nested", "", "        ```", "        inner", "        ```",
+            ].join("\n");
+            expect(await fmt(input, makeConfig({}))).toBe(expected);
+            expect(await fmt(expected, makeConfig({}))).toBe(expected);
+        });
+
         it("parseIndentAsCodeBlock 为 false 时，缩进代码块保持缩进格式输出", async () => {
             const input = "    code block";
             // 直接调用 format（不 trim），检查 4 空格缩进格式
@@ -82,11 +105,10 @@ export function blockIndentSuite(): void {
         });
 
         it("有序列表标记自身宽度超过 orderedListIndent 时取标记宽度", async () => {
-            // '10.' = 3 chars, size = max(3+1, 3) = 4
-            const input = Array.from({ length: 10 }, (_, i) => `${i + 1}. item${i + 1}`).join("\n");
-            const result = await fmt(input, makeConfig({ orderedListIndent: 3 }));
-            // 第 10 项内容行应存在
-            expect(result).toContain("item10");
+            const config = makeConfig({ orderedListIndent: 3 });
+            config.list = { ...config.list, orderedStyle: "sequential" };
+            const input = "9. First\n10. Next\n\n    ```\n    code\n    ```";
+            expect(await fmt(input, config)).toBe(input);
         });
 
         // ── removeTab ────────────────────────────────────────────────────────

@@ -107,6 +107,14 @@ Examples that fail fast:
 
 The extension source is in [vscode-extension](vscode-extension).
 
+### Installation and automatic updates
+
+Download `markdown-formatter.vsix` from the [latest GitHub Release](https://github.com/BraveHeart-QwQ/MarkdownFormatter/releases/latest) and install it once on each computer with **Extensions: Install from VSIX...** in desktop VS Code. Existing installations from before this feature need this initial install too.
+
+The extension checks GitHub at startup and every six hours while a local VS Code window is open. It installs a newer VSIX automatically and offers to reload the window. Set `markdownFormatter.autoUpdate` to `false` in User Settings to disable this behavior.
+
+Pushing to `main` runs the [release workflow](.github/workflows/release-extension.yml). GitHub Actions runs the tests and type checks, packages a versioned VSIX, and publishes it to GitHub Releases. The workflow uses GitHub's built-in repository token.
+
 ### Commands
 
 - `Markdown Formatter: Format Document`

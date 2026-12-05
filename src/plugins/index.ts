@@ -39,19 +39,16 @@ function tagEmphasisMarkers(tree: Root, source: string): void {
 }
 
 /**
- * 标记源文本中使用 `<url>` 标准 autolink 语法的 link 节点，
- * 以便 stringify handler 区分标准 autolink 与 GFM autolink literal。
+ * 记录显式链接和尖括号自动链接的写法，以便输出时与裸 URL 区分
  */
-function tagStandardAutolinks(tree: Root, source: string): void {
+function tagLinkStyles(tree: Root, source: string): void {
     visit(tree, "link", (node) => {
         if (!node.position) return;
         const offset = node.position.start.offset;
         if (offset === undefined) return;
-        if (source[offset] === "<") {
-            (node as { data?: Record<string, unknown> }).data = {
-                ...(node as { data?: object }).data,
-                standardAutolink: true,
-            };
+        const marker = source[offset];
+        if (marker === "<" || marker === "[") {
+            (node.data ??= {}).linkStyle = marker === "<" ? "autolink" : "resource";
         }
     });
 }
@@ -120,7 +117,7 @@ function parseMarkSyntax(tree: Root): void {
 export function remarkFormatter(config: FormatterConfig): (tree: Root, file: { value: string | Uint8Array }) => void {
     return function (tree: Root, file: { value: string | Uint8Array }): void {
         tagEmphasisMarkers(tree, String(file.value));
-        tagStandardAutolinks(tree, String(file.value));
+        tagLinkStyles(tree, String(file.value));
         parseMarkSyntax(tree);
 
         if (config.list.enabled) {

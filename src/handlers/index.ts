@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import type { List, ListItem, Nodes, Parents } from "mdast";
+import type { Nodes, Parents } from "mdast";
 import type { Handle } from "./tableHandler.js";
 import { tableHandler } from "./tableHandler.js";
 import { listItemHandler } from "./listItemHandler.js";
@@ -25,7 +25,7 @@ export type JoinFn = (left: Nodes, right: Nodes, parent: Parents) => number | un
  *   则取两侧值的较大者作为实际空行数。
  * - 两侧均无数据时返回 undefined，让 remark-stringify 使用默认间距。
  */
-function headingLineSpacingJoin(left: Nodes, right: Nodes): number | undefined {
+function headingLineSpacingJoin(left: Nodes, right: Nodes, parent: Parents): number | undefined {
     type LSData = { blankLinesAfter?: number; blankLinesBefore?: number };
     const leftAfter = (left.data as LSData | undefined)?.blankLinesAfter;
     const rightBefore = (right.data as LSData | undefined)?.blankLinesBefore;
@@ -33,12 +33,13 @@ function headingLineSpacingJoin(left: Nodes, right: Nodes): number | undefined {
     if (leftAfter === undefined && rightBefore === undefined)
         return undefined;
 
-    const candidates: number[] = [];
-    if (leftAfter !== undefined)
-        candidates.push(leftAfter);
-    if (rightBefore !== undefined)
-        candidates.push(rightBefore);
-    return Math.max(...candidates);
+    const gap = Math.max(leftAfter ?? 0, rightBefore ?? 0);
+    if (gap === 0 && ((parent.type === "listItem" && right.type === "blockquote")
+        || (left.type === "html" && /^ *<\/?details\b/i.test(left.value)))) {
+        // 列表引用上方留一行，details 后也需要空行来结束 HTML 块
+        return 1;
+    }
+    return gap;
 }
 
 /**
@@ -86,6 +87,11 @@ function isMathBlock(node: Nodes): boolean {
     return child.type === "inlineMath" && (child.data as { marker?: string } | undefined)?.marker === "$$";
 }
 
+function isSpecialListBlock(node: Nodes): boolean {
+    return node.type === "code" || node.type === "blockquote"
+        || node.type === "html" || node.type === "table" || isMathBlock(node);
+}
+
 /**
  * 当公式块与前一节点紧凑时（原文无空行），保持紧凑排版
  */
@@ -102,29 +108,36 @@ function compactMathJoin(left: Nodes, right: Nodes): number | undefined {
  * 控制 list item 内部的行间距
  */
 function listSpreadJoin(left: Nodes, right: Nodes, parent: Parents): number | undefined {
-    const isListNode = (t: string) => t === "list";
-    const isNestedBlockNode = (node: Nodes) => ["list", "table", "code", "blockquote"].includes(node.type) || isMathBlock(node); // compact in list
-    const countNonListChildren = (item: ListItem) => item.children.filter(c => !isListNode(c.type)).length;
     if (parent.type === "list" && left.type === "listItem" && right.type === "listItem") {
-        const leftItem = left as ListItem;
-        if (countNonListChildren(leftItem) > 1) {
+        if (left.children.filter(child => child.type !== "list").length > 1
+            || (left.children.at(-1)?.type === "list" && hasBlankLineBetween(left, right))) {
             return 1;
         }
         return 0;
     }
-    if (parent.type === "listItem" && !isListNode(left.type) && isNestedBlockNode(right)) {
-        const listItemParent = parent as ListItem;
-        // Keep one blank line only for first paragraph -> fenced code transitions.
-        if (right.type === "code") {
-            const leftIndex = listItemParent.children.indexOf(left as ListItem["children"][number]);
-            return leftIndex === 0 ? 1 : 0;
-        }
-        return 0;
+    if (parent.type !== "listItem") return undefined;
+    if (right.type === "blockquote" || isMathBlock(right)) return 1;
+    if (isSpecialListBlock(left) && isSpecialListBlock(right)) return 1;
+    if (right.type === "list") return hasBlankLineBetween(left, right) ? 1 : 0;
+    if (left.type === "list") return undefined;
+    if (right.type === "table") return 0;
+    if (right.type === "code") {
+        return parent.children[0] === left || hasBlankLineBetween(left, right) ? 1 : 0;
     }
-    if (parent.type === "listItem" && !isListNode(left.type) && !isListNode(right.type)) {
-        return 1;
-    }
-    return undefined
+    return 1;
+}
+
+function hasBlankLineBetween(left: Nodes, right: Nodes): boolean {
+    return left.position !== undefined && right.position !== undefined
+        && left.position.end.line + 1 < right.position.start.line;
+}
+
+/**
+ * 围栏能分隔列表和代码，避免 remark 按缩进代码的规则插入 HTML 注释
+ */
+function separatedCodeJoin(left: Nodes, right: Nodes): number | undefined {
+    if (right.type === "code" && (left.type === "list" || left.type === "code")) return 1;
+    return undefined;
 }
 
 /**
@@ -194,7 +207,8 @@ function blockquoteHandler(node: { data?: { blockquoteSpaceAfterMarker?: boolean
  * 构建传给 remark-stringify 的 join 函数数组。
  */
 export function buildJoinFunctions(_config: FormatterConfig): JoinFn[] {
-    return [headingLineSpacingJoin, compactListJoin, compactMathJoin, compactCodeBlockJoin, compactTableJoin, listSpreadJoin];
+    // remark 从数组末尾向前匹配规则，标题间距优先于紧凑排版
+    return [compactListJoin, compactMathJoin, compactCodeBlockJoin, compactTableJoin, listSpreadJoin, separatedCodeJoin, headingLineSpacingJoin];
 }
 
 /**
@@ -208,7 +222,7 @@ export function buildJoinFunctions(_config: FormatterConfig): JoinFn[] {
  * 区分"原本就是围栏"和"原本是缩进"两种情况，因此自定义 handler 替换之。
  */
 function buildCodeHandler(config: FormatterConfig): Handle {
-    return function (node: object): string {
+    return function (node: object, parent: object | null): string {
         const n = node as {
             lang?: string | null;
             meta?: string | null;
@@ -217,9 +231,13 @@ function buildCodeHandler(config: FormatterConfig): Handle {
         };
         const value = n.value ?? "";
         const hasLangOrMeta = !!n.lang || !!n.meta;
+        const siblings = (parent as Parents | null)?.children;
+        const previous = siblings && siblings[siblings.findIndex(sibling => sibling === node) - 1];
         const shouldFence =
             n.data?.originallyFenced === true
             || hasLangOrMeta
+            || previous?.type === "list"
+            || previous?.type === "code"
             || config.blockIndent.parseIndentAsCodeBlock;
 
         if (!shouldFence) {

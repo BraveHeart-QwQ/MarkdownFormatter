@@ -54,9 +54,10 @@ export function listItemHandler(config: FormatterConfig): Handle {
 
         // 第一行 bullet 后固定 1 个空格（即 `1. AAA`），续行按配置缩进
         const isOrdered = !!(listParent && (listParent as List).ordered);
-        const continuationSize = isOrdered
+        const configuredIndent = isOrdered
             ? config.blockIndent.orderedListIndent
             : config.blockIndent.unorderedListIndent;
+        const continuationSize = Math.max(configuredIndent, bullet.length + 1);
 
         const tracker = s.createTracker(info);
         tracker.move(bullet + " ");

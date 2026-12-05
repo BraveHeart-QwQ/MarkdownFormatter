@@ -39,8 +39,8 @@ export interface ListExtraData {
 // ── Link ──────────────────────────────────────────────────────────────────────
 
 export interface LinkExtraData {
-    /** 为 true 时，源文本使用了 <url> 标准 autolink 语法 */
-    standardAutolink?: boolean;
+    /** 源文本中的链接写法，未设置时按裸链接处理 */
+    linkStyle?: "autolink" | "resource";
 }
 
 // ── Module Augmentation ───────────────────────────────────────────────────────
@@ -52,4 +52,8 @@ declare module "mdast" {
     interface TableRowData extends TableRowExtraData { }
     interface ListData extends ListExtraData { }
     interface LinkData extends LinkExtraData { }
+    interface CodeData {
+        /** 源文本是否使用围栏代码块 */
+        originallyFenced?: boolean;
+    }
 }

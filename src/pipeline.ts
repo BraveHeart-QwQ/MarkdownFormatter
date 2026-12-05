@@ -7,6 +7,7 @@
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import type { Root } from "mdast";
 import { visit } from "unist-util-visit";
 import type { FormatterConfig } from "./config.js";
 import { buildHandlers, buildJoinFunctions } from "./handlers/index.js";
@@ -17,11 +18,12 @@ import { remarkFormatter } from "./plugins/index.js";
 /**
  * 在解析前对 Markdown 原始文本进行预处理（文本层面）。
  *
- * - 统一换行符（CRLF / CR → LF）
- *   将 4 空格 / Tab 缩进块识别为代码，转为 fenced code block
+ * - 统一换行符（CRLF / CR → LF），取下固定结尾
+ * - 清理代码围栏外的行尾空白，规范列表标记并保护未闭合的公式围栏
  */
 export function preprocess(input: string, config: FormatterConfig): string {
     let text = input.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    text = stripCustomEnding(text, config);
     if (config.other.trimTrailingWhitespace) {
         text = trimTrailingWhitespaceOutsideCodeFences(text);
     }
@@ -40,11 +42,11 @@ function stripLeadingBlockquoteMarkers(line: string): string {
     return rest;
 }
 
-function getFenceMarker(line: string): { char: string; len: number } | null {
+function getFenceMarker(line: string): { char: string; len: number; closing: boolean } | null {
     const normalized = stripLeadingBlockquoteMarkers(line);
-    const match = normalized.match(/^\s*(`{3,}|~{3,})/);
+    const match = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(normalized);
     if (!match) return null;
-    return { char: match[1][0], len: match[1].length };
+    return { char: match[1][0], len: match[1].length, closing: normalized.trim() === match[1] };
 }
 
 function trimTrailingWhitespaceOutsideCodeFences(text: string): string {
@@ -61,7 +63,7 @@ function trimTrailingWhitespaceOutsideCodeFences(text: string): string {
             if (!fenceChar) {
                 fenceChar = char;
                 fenceLen = len;
-            } else if (char === fenceChar && len >= fenceLen) {
+            } else if (fenceMarker.closing && char === fenceChar && len >= fenceLen) {
                 fenceChar = "";
                 fenceLen = 0;
             }
@@ -97,7 +99,7 @@ function normalizeListMarkerSpacing(text: string): string {
             if (!fenceChar) {
                 fenceChar = char;
                 fenceLen = len;
-            } else if (char === fenceChar && len >= fenceLen) {
+            } else if (fenceMarker.closing && char === fenceChar && len >= fenceLen) {
                 fenceChar = '';
                 fenceLen = 0;
             }
@@ -139,7 +141,7 @@ function protectUnclosedMathFences(text: string): string {
                     inCodeFence = true;
                     codeFenceChar = char;
                     codeFenceLen = len;
-                } else if (char === codeFenceChar && len >= codeFenceLen) {
+                } else if (fenceMarker.closing && char === codeFenceChar && len >= codeFenceLen) {
                     inCodeFence = false;
                     codeFenceChar = '';
                     codeFenceLen = 0;
@@ -201,22 +203,85 @@ function protectUnclosedMathFences(text: string): string {
 }
 
 /**
- * Marks each `code` node with `data.originallyFenced: true/false` based on
- * whether the source used backtick/tilde fences vs. 4-space indentation.
- * Used by the custom code handler to preserve the original serialization style
- * regardless of the global `fences` setting.
+ * 修复列表中未被解析为独立块的围栏代码和 details 后续块
+ */
+function repairListBlocks(tree: Root, source: string): string {
+    const lines = source.split("\n");
+    const indent = /^ */;
+    const orderedMarker = /^ *(\d{1,9}[.)])[ \t]+/;
+    const indentation = (line: string) => indent.exec(line)![0].length;
+    const shifts = new Map<number, number>();
+    const detailsBreaks = new Set<number>();
+    const shift = (start: number, end: number) => {
+        for (let i = start; i <= end; i++) {
+            if (lines[i].trim()) shifts.set(i, (shifts.get(i) ?? 0) + 1);
+        }
+    };
+
+    visit(tree, "paragraph", (paragraph, index, parent) => {
+        if (!paragraph.position || !parent || index === undefined) return;
+        const first = paragraph.position.start.line - 1;
+        const previous = parent.children[index - 1];
+        const afterOrderedList = parent.type === "root" && previous?.type === "list" && previous.ordered;
+        const item = afterOrderedList ? previous.children.at(-1)
+            : parent.type === "listItem" ? parent : undefined;
+        const itemStart = item?.position?.start.line;
+        if (itemStart === undefined) return;
+        const marker = orderedMarker.exec(lines[itemStart - 1])?.[0];
+        if (!marker) return;
+        const shortIndent = marker.length - 1;
+
+        for (const child of paragraph.children) {
+            if (child.type !== "inlineCode" || !child.position) continue;
+            const start = child.position.start.line - 1;
+            const end = child.position.end.line - 1;
+            if (end <= start || start <= first) continue;
+            const open = /^ +(`{3,})[^`]*$/.exec(lines[start]);
+            if (!open || lines[end].trim() !== open[1] || indentation(lines[end]) !== indentation(lines[start])) continue;
+            if (afterOrderedList && indentation(lines[first]) === shortIndent
+                && indentation(lines[start]) > shortIndent
+                && lines.slice(first, start).every(line => !line.trim() || indentation(line) >= shortIndent)) {
+                // 续段、代码和紧随其后的子块使用同一层级的缩进
+                let last = first;
+                while (last + 1 < lines.length
+                    && (!lines[last + 1].trim() || indentation(lines[last + 1]) >= shortIndent)) last++;
+                if (end <= last) {
+                    shift(first, last);
+                    break;
+                }
+            }
+            if (parent.type === "listItem" && indentation(lines[start]) === shortIndent
+                && lines.slice(start + 1, end).every(line => !line.trim() || indentation(line) >= shortIndent)) {
+                shift(start, end);
+            }
+        }
+    });
+
+    visit(tree, "html", (html, _index, parent) => {
+        if (parent?.type !== "listItem" || !html.position) return;
+        // HTML 块会读到下一个空行，先把紧接在 </details> 后的块分开
+        for (let i = html.position.start.line - 1; i < html.position.end.line - 1; i++) {
+            if (/^ *<\/details> *$/i.test(lines[i])
+                && /^ *(?:`{3,}|~{3,}|\$\$|>|#{1,6}[ \t]|<details\b)/i.test(lines[i + 1])) {
+                detailsBreaks.add(i);
+            }
+        }
+    });
+    for (const [line, count] of shifts) lines[line] = " ".repeat(count) + lines[line];
+    for (const line of detailsBreaks) lines[line] += "\n";
+    return shifts.size === 0 && detailsBreaks.size === 0 ? source : lines.join("\n");
+}
+
+/**
+ * 记录代码块原有的围栏形式，供输出阶段保留
  */
 function remarkTrackCodeFenced() {
-    return function (tree: unknown, file: { value: string | Uint8Array }) {
+    return function (tree: Root, file: { value: string | Uint8Array }) {
         const src = String(file.value);
-        const lines = src.split("\n");
-        visit(tree as Parameters<typeof visit>[0], "code", (node: unknown) => {
-            const n = node as { position?: { start: { line: number } }; data?: Record<string, unknown> };
-            if (!n.position) return;
-            const lineIdx = n.position.start.line - 1;
-            if (lineIdx < 0 || lineIdx >= lines.length) return;
-            const isFenced = getFenceMarker(lines[lineIdx]) !== null;
-            n.data = { ...(n.data ?? {}), originallyFenced: isFenced };
+        visit(tree, "code", node => {
+            const offset = node.position?.start.offset;
+            if (offset === undefined) return;
+            (node.data ??= {}).originallyFenced = /^(```|~~~)/.test(src.slice(offset, offset + 3));
         });
     };
 }
@@ -283,7 +348,7 @@ function remarkPreserveMathMarkers() {
 /**
  * 在 stringify 后对输出文本进行后处理（文本层面）。
  *
- * - 保证文件末尾恰好一个换行符
+ * - 清理末尾空白并追加配置的固定结尾
  */
 export function postprocess(output: string, config: FormatterConfig): string {
     let result = output;
@@ -292,17 +357,20 @@ export function postprocess(output: string, config: FormatterConfig): string {
     }
     result = result.trimEnd();
 
-    // 在文档末尾追加固定结尾（若已存在则先移除再重新追加，以规范化间距）
     if (config.other.enableCustomEnding && config.other.customEnding != null) {
-        const ending = config.other.customEnding;
-        if (result.trimEnd().endsWith(ending)) {
-            result = result.trimEnd().slice(0, -ending.length).trimEnd() + "\n";
-        }
         const spacingLines = "\n".repeat(config.other.spacingLineBeforeCustomEnding);
-        result += spacingLines + ending + "\n";
+        result += spacingLines + config.other.customEnding.replace(/\r\n?/g, "\n") + "\n";
     }
 
     return result;
+}
+
+/** 在解析前取下固定结尾，避免结尾内容被当作普通 Markdown 格式化 */
+function stripCustomEnding(source: string, config: FormatterConfig): string {
+    if (!config.other.enableCustomEnding || config.other.customEnding == null) return source;
+    const ending = config.other.customEnding.replace(/\r\n?/g, "\n").trimEnd();
+    const trimmed = source.trimEnd();
+    return ending && trimmed.endsWith(ending) ? trimmed.slice(0, -ending.length).trimEnd() : source;
 }
 
 // ── Steps 3–5: unified pipeline ───────────────────────────────────────────────
@@ -354,6 +422,9 @@ function buildProcessor(config: FormatterConfig) {
 export async function format(input: string, config: FormatterConfig): Promise<string> {
     const preprocessed = preprocess(input, config);
     const processor = buildProcessor(config);
-    const file = await processor.process(preprocessed);
-    return postprocess(String(file), config);
+    let tree = processor.parse(preprocessed) as Root;
+    const source = config.list.enabled ? repairListBlocks(tree, preprocessed) : preprocessed;
+    if (source !== preprocessed) tree = processor.parse(source) as Root;
+    const formatted = await processor.run(tree, source) as Root;
+    return postprocess(processor.stringify(formatted, source), config);
 }

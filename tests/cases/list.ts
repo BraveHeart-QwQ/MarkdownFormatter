@@ -198,6 +198,48 @@ export function listSuite(): void {
             expect(result).toBe("- item1\n\n  ```\n  code\n  ```\n\n- item2");
         });
 
+        it("保留嵌套列表前后已有的一行空行", async () => {
+            const input = "- Parent\n\n  - Child\n\n- Next";
+            expect(await fmt(input, makeConfig({}))).toBe(input);
+        });
+
+        it("列表项在引用上方及代码、details、公式之间各留一个空行", async () => {
+            const input = [
+                "- Item",
+                "  > Quote",
+                "",
+                "  ```",
+                "  code",
+                "  ```",
+                "  <details>",
+                "  <summary>Summary</summary>",
+                "  </details>",
+                "  $$",
+                "  x",
+                "  $$",
+                "- Next",
+            ].join("\n");
+            const expected = [
+                "- Item",
+                "",
+                "  > Quote",
+                "",
+                "  ```",
+                "  code",
+                "  ```",
+                "",
+                "  <details>",
+                "  <summary>Summary</summary>",
+                "  </details>",
+                "",
+                "  $$x$$",
+                "",
+                "- Next",
+            ].join("\n");
+            expect(await fmt(input, makeConfig({}))).toBe(expected);
+            expect(await fmt(expected, makeConfig({}))).toBe(expected);
+        });
+
         it("特殊列表结构（一）", async () => {
             const input = "- * (asterisk)\n\nOrdered List:\n\n1. * /";
             const result = await fmt(input, makeConfig({ unorderedMarker: "-" }));

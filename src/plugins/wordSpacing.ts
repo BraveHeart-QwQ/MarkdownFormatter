@@ -10,7 +10,7 @@ const WORD_RE = new RegExp(`[${CJK}A-Za-z0-9]`);
 const CJK_RE = new RegExp(`[${CJK}]`);
 
 // 使用「条件式」空格策略的行内元素类型（去掉标记后是否产生空格）
-const CONDITIONAL_TYPES: ReadonlySet<string> = new Set(['strong', 'emphasis', 'delete', 'mark', 'ins']);
+const CONDITIONAL_TYPES: ReadonlySet<string> = new Set(['strong', 'emphasis', 'delete', 'mark', 'ins', 'link', 'linkReference']);
 
 /** 判断左右两个字符按当前规则是否应产生空格（用于条件式空格）。 */
 function wouldNeedSpace(lc: string, rc: string, cfg: WordSpacingConfig): boolean {

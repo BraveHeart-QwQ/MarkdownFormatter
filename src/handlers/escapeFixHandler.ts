@@ -84,7 +84,7 @@ function getQuote(state: ToMarkdownState): string {
 
 /** Replicate formatLinkAsAutolink without importing the library helper. */
 function isAutolink(
-    node: { url: string; title?: string; children: Array<{ type: string; value?: string }> },
+    node: { url: string; title?: string | null; children: Array<{ type: string; value?: string }> },
     state: ToMarkdownState
 ): boolean {
     if (state.options.resourceLink) return false;
@@ -102,15 +102,19 @@ function isAutolink(
  * it uses `safeUrl()` for the destination so `&` is not over-escaped.
  */
 function linkHandlerFunc(node: object, _: object | null, state: object, info: object): string {
-    const n = node as { url: string; title?: string; children: Array<{ type: string; value?: string }> };
+    const n = node as {
+        url: string;
+        title?: string | null;
+        children: Array<{ type: string; value?: string }>;
+        data?: { linkStyle?: "autolink" | "resource" };
+    };
     const s = state as ToMarkdownState;
     const quote = getQuote(s);
     const suffix = quote === '"' ? "Quote" : "Apostrophe";
     const tracker = s.createTracker(info);
 
-    if (isAutolink(n, s)) {
-        const isStandard = !!(n as { data?: { standardAutolink?: boolean } }).data?.standardAutolink;
-        if (isStandard) {
+    if (n.data?.linkStyle !== "resource" && isAutolink(n, s)) {
+        if (n.data?.linkStyle === "autolink") {
             const exit = s.enter("autolink");
             // Suppress `&` phrasing escape inside autolink angle brackets
             const original = s.unsafe;

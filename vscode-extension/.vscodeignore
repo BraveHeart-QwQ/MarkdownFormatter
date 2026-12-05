@@ -4,3 +4,4 @@ esbuild.config.mjs
 tsconfig.json
 **/*.ts
 !dist/**
+*.vsix

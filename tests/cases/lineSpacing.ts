@@ -48,6 +48,25 @@ export function lineSpacingSuite(): void {
             expect(result).toBe("#### H4\ntext");
         });
 
+        it.each([
+            "- item",
+            "> quote",
+            "```\ncode\n```",
+            "$$x$$",
+            "a   | b\n----|----\nx   | y",
+            "<details>\n<summary>Summary</summary>\n</details>",
+        ])("标题前后的特殊块使用配置的行距：%s", async block => {
+            const config = makeConfig({ blankLinesBeforeH2: 3, blankLinesAfterH2: 2 });
+            const expected = block + "\n\n\n\n## H2\n\n\n" + block;
+            expect(await fmt(block + "\n\n## H2\n" + block, config)).toBe(expected);
+            expect(await fmt(expected, config)).toBe(expected);
+        });
+
+        it("标题前间距为 0 时保留结束 details 所需的空行", async () => {
+            const input = "<details>\n<summary>Summary</summary>\n</details>\n\n# Title";
+            expect(await fmt(input, makeConfig({ blankLinesBeforeH1: 0 }))).toBe(input);
+        });
+
         it("相邻标题取 Before/After 较大值作为实际间隔", async () => {
             // H1 blankLinesAfter=1, H2 blankLinesBefore=3 → gap = max(1,3) = 3
             const result = await fmt(

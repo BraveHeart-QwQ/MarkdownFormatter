@@ -122,9 +122,9 @@ export function miscSuite(): void {
             it.each([
                 ["$$\ny = a + b\n$$", "$$y = a + b$$"],
                 ["$$y = a + b$$", "$$y = a + b$$"],
-                ["- Test List\n\n  $$\n  y = a + b\n  $$", "- Test List\n  $$y = a + b$$"],
-                ["- Test List\n  $$y = a + b$$", "- Test List\n  $$y = a + b$$"],
-                ["1. Test List\n\n   $$\n   y = a + b\n   $$", "1. Test List\n    $$y = a + b$$"],
+                ["- Test List\n\n  $$\n  y = a + b\n  $$", "- Test List\n\n  $$y = a + b$$"],
+                ["- Test List\n  $$y = a + b$$", "- Test List\n\n  $$y = a + b$$"],
+                ["1. Test List\n\n   $$\n   y = a + b\n   $$", "1. Test List\n\n    $$y = a + b$$"],
                 ["> $$\n> y = a + b\n> $$", "> $$y = a + b$$"],
                 ["$$\ny = a +\nb\n$$", "$$\ny = a +\nb\n$$"],
             ])("单行公式块将两侧标记放在同一行：%s", async (input, expected) => {
@@ -145,7 +145,7 @@ export function miscSuite(): void {
 
             it("公式块复杂测试（三）", async () => {
                 expect(await fmt("- Test List\n\n  $$\n  \\begin{array}\n  f(x)=ax+b\\\\\n  \\end{array}\n  $$", config))
-                    .toBe("- Test List\n  $$\n  \\begin{array}\n  f(x)=ax+b\\\\\n  \\end{array}\n  $$");
+                    .toBe("- Test List\n\n  $$\n  \\begin{array}\n  f(x)=ax+b\\\\\n  \\end{array}\n  $$");
             });
 
             it("公式块复杂测试（四）", async () => {
@@ -165,7 +165,7 @@ export function miscSuite(): void {
 
             it("公式块复杂测试（七）", async () => {
                 expect(await fmt("Test List:\n- 计算\n\n  $$f(x) = ax + \\\\\n  b$$\n\nAfter Content", config))
-                    .toBe("Test List:\n- 计算\n  $$f(x) = ax + \\\\\n  b$$\n\nAfter Content");
+                    .toBe("Test List:\n- 计算\n\n  $$f(x) = ax + \\\\\n  b$$\n\nAfter Content");
             });
 
             it("公式块不应该影响到后续内容的解析", async () => {
@@ -339,6 +339,17 @@ export function miscSuite(): void {
                 it("裸 URL 自动转换为自动链接后 & 不被转义", async () => {
                     expect(await fmt("Visit https://a.com?x=1&y=2 here", config))
                         .toBe("Visit https://a.com?x=1&y=2 here");
+                });
+
+                it("显示文字与地址相同的显式链接仍保留 Markdown 链接语法", async () => {
+                    const input = "访问 [http://localhost:8080](http://localhost:8080)，继续";
+                    expect(await fmt(input, config)).toBe(input);
+                });
+
+                it("英文链接文字与中文之间添加空格，保留链接地址", async () => {
+                    const input = "- [Object Hierarchies](2.%20Object%20Hierarchies.md)讲对象容器";
+                    const expected = "- [Object Hierarchies](2.%20Object%20Hierarchies.md) 讲对象容器";
+                    expect(await fmt(input, config)).toBe(expected);
                 });
             });
 

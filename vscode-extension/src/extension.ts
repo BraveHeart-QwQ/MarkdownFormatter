@@ -8,6 +8,7 @@ import {
     cmdOutdentSelectedHeadings,
 } from "./commands.js";
 import { MarkdownFormattingProvider } from "./formattingProvider.js";
+import { startAutoUpdate } from "./autoUpdate.js";
 
 const k_markdownSelector: vscode.DocumentSelector = [
     { language: "markdown", scheme: "file" },
@@ -43,6 +44,8 @@ export function activate(context: vscode.ExtensionContext): void {
             vscode.commands.registerTextEditorCommand(`markdownFormatter.profile.${id}.selection`, cmdFormatSelectionWithBuiltinProfile(name)),
         );
     }
+
+    startAutoUpdate(context);
 }
 
 export function deactivate(): void { }

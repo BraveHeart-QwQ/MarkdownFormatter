@@ -109,13 +109,21 @@ export function otherSuite(): void {
             it("文档已包含 customEnding 时不重复追加", async () => {
                 const config = makeConfig({ customEnding: "---End---", spacingLineBeforeCustomEnding: 1 });
                 const result = await format("# Hello\n\n---End---\n", config);
-                expect(result).toBe("# Hello\n\n---End---\n");
+                expect(result).toBe("# Hello\n---End---\n");
             });
 
             it("已有 customEnding 但间距不同时规范化间距", async () => {
                 const config = makeConfig({ customEnding: "---End---", spacingLineBeforeCustomEnding: 1 });
                 const result = await format("# Hello\n\n\n\n---End---\n", config);
-                expect(result).toBe("# Hello\n\n---End---\n");
+                expect(result).toBe("# Hello\n---End---\n");
+            });
+
+            it.each([0, 1, 3])("带 HTML 的固定结尾重复格式化时保持不变，间距 %s", async spacing => {
+                const ending = "<br>\n<br>\n\n---End---";
+                const config = makeConfig({ customEnding: ending, spacingLineBeforeCustomEnding: spacing });
+                const result = "text" + "\n".repeat(spacing) + ending + "\n";
+                expect(await format("text", config)).toBe(result);
+                expect(await format(result, config)).toBe(result);
             });
         });
 
